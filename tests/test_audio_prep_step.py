@@ -1071,9 +1071,9 @@ class TestAudioPrepOverrides:
         joined = " ".join(envelope_cmd)
         normalized = joined.replace("\\,", ",")
         assert "eval=frame" in joined
-        # scale=0.5 → body 0.45, intro peak 0.65 embedded in volume expression
-        assert "0.45" in normalized
-        assert "0.65" in normalized
+        # scale=0.5 halves body and intro peak in the volume expression
+        assert str(BG_ENVELOPE_BODY_LEVEL * 0.5) in normalized
+        assert str(BG_ENVELOPE_INTRO_PEAK * 0.5) in normalized
 
     def test_voiceover_atempo_applied(self, tmp_path: Path) -> None:
         """Optional voiceover_atempo runs ffmpeg atempo after polish."""

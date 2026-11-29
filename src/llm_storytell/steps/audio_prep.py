@@ -13,7 +13,7 @@ import yaml
 from llm_storytell.logging import RunLogger
 
 # Segment limits (must match llm_tts step)
-MAX_SEGMENTS = 22
+MAX_SEGMENTS = 45
 MIN_SEGMENTS = 1
 
 
@@ -576,10 +576,24 @@ def _build_looped_bg_with_crossfade(
 PAD_START = 3
 PAD_END = 3
 
-# Linear gain on bg_looped.wav (relative to nominal full scale); voice stays at nominal 1.0 (see ``voiceover_mix_gain``).
-BG_ENVELOPE_INTRO_PEAK = 1.3  # start of timeline (music-only intro)
-BG_ENVELOPE_BODY_LEVEL = 0.9  # while voice plays (music + narration)
-BG_ENVELOPE_OUTRO_PEAK = 1.3  # end of file after outro ramp (music-only tail)
+# Loudness targets (EBU R128 integrated LUFS). The narration is normalized to VOICE_TARGET_LUFS in the
+# final mix; the looped background is normalized to BG_TARGET_LUFS before the envelope, so mix
+# balance no longer depends on how loud the source bg-music file or the raw TTS happens to be.
+VOICE_TARGET_LUFS = -18.0
+BG_TARGET_LUFS = -24.0  # music-only intro/outro level (6 dB under the voice)
+
+# Linear gain on the loudness-normalized background (1.0 = BG_TARGET_LUFS).
+BG_ENVELOPE_INTRO_PEAK = 1.0  # start of timeline (music-only intro)
+BG_ENVELOPE_BODY_LEVEL = (
+    0.32  # while voice plays: ~-10 dB → bed ≈ -34 LUFS, 16 dB under the voice
+)
+BG_ENVELOPE_OUTRO_PEAK = 1.0  # end of file after outro ramp (music-only tail)
+
+# Sidechain ducking in the final mix: the voice keys a compressor on the bed, so music dips a few
+# more dB while words are spoken and swells back in pauses (catches loud moments in the track).
+BG_DUCK_SIDECHAIN_AF = (
+    "sidechaincompress=threshold=0.04:ratio=4:attack=30:release=900:knee=4"
+)
 
 # Default uniform multiplier applied to all three BG levels (advanced tuning only).
 _BG_ENVELOPE_UNITY_SCALE_DEFAULT = 1.0
@@ -637,7 +651,11 @@ def _apply_bg_volume_envelope(
     )
     # Commas inside volume= must be \, so -af doesn't split filters; commas between filters do not escape.
     expr_escaped = expr.replace(",", "\\,")
-    af_chain = f"asetpts=PTS-STARTPTS,volume={expr_escaped}:eval=frame"
+    # loudnorm first so the envelope levels are relative to BG_TARGET_LUFS, not the source file.
+    af_chain = (
+        f"loudnorm=I={BG_TARGET_LUFS}:LRA=7:TP=-6,aresample=44100,"
+        f"asetpts=PTS-STARTPTS,volume={expr_escaped}:eval=frame"
+    )
     # eval=frame: time-varying volume; eval=once leaves ``t`` undefined (silent/wrong levels).
     # asetpts: stable timeline/presentation time for ``t`` on some bg sources/decodes.
     _run_ffmpeg(
@@ -836,9 +854,16 @@ def _mix_voiceover_and_bg(
     # Delay voice by ps; pad end by pe so total = bg length
     # duration=first: match padded voice timeline; normalize=0: do not attenuate summed signals
     # (ffmpeg amix defaults normalize=true, which strongly ducks beds under narration).
+    # Voice: loudness-normalize to VOICE_TARGET_LUFS, then optional gain; split to key the ducker.
+    # BG: sidechain-compressed by the voice so it stays under the narration. Final limiter guards peaks.
     filter_complex = (
-        f"[0:a]volume={vgain},adelay={delay_ms}|{delay_ms},apad=pad_dur={pe}[vo];"
-        "[vo][1:a]amix=inputs=2:duration=first:normalize=0[aout]"
+        f"[0:a]loudnorm=I={VOICE_TARGET_LUFS}:LRA=11:TP=-1.5,aresample=44100,"
+        f"volume={vgain},adelay={delay_ms}|{delay_ms},apad=pad_dur={pe},"
+        "asplit=2[vo][vokey];"
+        "[1:a]aresample=44100[bg];"
+        f"[bg][vokey]{BG_DUCK_SIDECHAIN_AF}[bgduck];"
+        "[vo][bgduck]amix=inputs=2:duration=first:normalize=0,"
+        "alimiter=limit=0.89[aout]"
     )
     embed_cover = (
         cover_path is not None
