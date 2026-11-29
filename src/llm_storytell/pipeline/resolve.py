@@ -18,7 +18,7 @@ TTS_PROVIDER_DEFAULTS: dict[str, dict[str, str]] = {
 }
 
 # Default Claude text model when provider is claude but merged config still has an OpenAI-style model id.
-CLAUDE_DEFAULT_MODEL = "claude-sonnet-4-6"
+CLAUDE_DEFAULT_MODEL = "claude-sonnet-5-5"
 
 
 def _looks_like_openai_chat_model(model: str) -> bool:

@@ -360,7 +360,7 @@ class TestResolveRunSettings:
     def test_claude_replaces_openai_style_model_when_no_model_arg(
         self, tmp_path: Path
     ) -> None:
-        """With claude provider and merged OpenAI-style model, default to claude-sonnet-4-6."""
+        """With claude provider and merged OpenAI-style model, default to claude-sonnet-5-5."""
         app_paths = _minimal_app_paths(tmp_path)
         app_config = replace(
             _minimal_app_config(model="gpt-5.2"), llm_provider="claude"
@@ -374,7 +374,7 @@ class TestResolveRunSettings:
             config_path=tmp_path / "config",
         )
         assert settings.llm_provider == "claude"
-        assert settings.model == "claude-sonnet-4-6"
+        assert settings.model == "claude-sonnet-5-5"
 
     def test_only_cli_llm_provider_claude_replaces_merged_gpt_5_2_without_model_flag(
         self, tmp_path: Path
@@ -393,7 +393,7 @@ class TestResolveRunSettings:
             config_path=tmp_path / "config",
         )
         assert settings.llm_provider == "claude"
-        assert settings.model == "claude-sonnet-4-6"
+        assert settings.model == "claude-sonnet-5-5"
         assert settings.model != "gpt-5.2"
 
     def test_claude_keeps_explicit_claude_model_from_app(self, tmp_path: Path) -> None:

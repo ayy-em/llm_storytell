@@ -296,7 +296,7 @@ On completion, the CLI and `run.log` show combined Chat token and TTS character 
 | `--sections` | integer 1–20 | Alias for `--beats` (use one or the other). |
 | `--run-id` | string | Override run ID. Default: `run-YYYYMMDD-HHMMSS`. |
 | `--config-path` | path | Config directory. Default: `config/`. |
-| `--model` | model identifier | Model for all **text** LLM calls (outline through critic). Default from merged app config; with Claude, an OpenAI-style default model id may be replaced by `claude-sonnet-4-6` unless you set `--model` or a Claude model in YAML. |
+| `--model` | model identifier | Model for all **text** LLM calls (outline through critic). Default from merged app config; with Claude, an OpenAI-style default model id may be replaced by `claude-sonnet-5-5` unless you set `--model` or a Claude model in YAML. |
 | `--llm-provider` | `openai` or `claude` | Text LLM backend. Resolution: CLI → `app_config.yaml` → `default_config.yaml`. Claude requires `ANTHROPIC_API_KEY` (or `anthropic_api_key`) in `config/creds.json`. |
 | `--section-length` | integer N | Target words per section; pipeline uses range `[N*0.8, N*1.2]`. Overrides app config when set. |
 | `--word-count` | integer N (100 < N < 15000) | Target total word count. Pipeline derives beat count and section length; see SPEC. |
