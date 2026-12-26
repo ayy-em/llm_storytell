@@ -8,20 +8,35 @@ import re
 
 # Standard tier, USD per 1M tokens (input, output).
 # Sources: OpenAI platform pricing (Standard tier); Anthropic model pricing
-# (first-party API, prompts without caching). Last reviewed 2026-11.
+# (first-party API, prompts without caching). Last reviewed 2026-12.
 MODEL_COST_PER_1M: dict[str, tuple[float, float]] = {
     # Anthropic Claude
+    "claude-fable-5-2": (8.00, 40.00),
+    "claude-opus-5-6": (4.00, 20.00),
     "claude-opus-5-5": (4.00, 20.00),
     "claude-opus-5": (5.00, 25.00),
     "claude-opus-4-8": (5.00, 25.00),
     "claude-opus-4-7": (5.00, 25.00),
     "claude-opus-4-6": (5.00, 25.00),
+    "claude-sonnet-5-6": (2.00, 10.00),
     "claude-sonnet-5-5": (2.00, 10.00),
     "claude-sonnet-5": (2.00, 10.00),
     "claude-sonnet-4-6": (3.00, 15.00),
     "claude-haiku-5-5": (0.10, 0.50),
     "claude-haiku-4-5": (1.00, 5.00),
+    # GPT-6 family (prompts up to 272k tokens)
+    "gpt-6.3-astra": (8.00, 40.00),
+    "gpt-6.2-astra": (8.00, 40.00),
+    "gpt-6-astra": (10.00, 50.00),
+    "gpt-6.2-sol": (2.00, 10.00),
+    "gpt-6.1-sol": (2.00, 10.00),
+    "gpt-6-sol": (2.00, 10.00),
+    "gpt-6.1-terra": (1.00, 5.00),
+    "gpt-6-luna": (0.10, 0.50),
     # GPT-5 family
+    "gpt-5.6-sol": (5.00, 30.00),
+    "gpt-5.6-terra": (2.00, 12.00),
+    "gpt-5.6-luna": (0.20, 1.20),
     "gpt-5.5": (5.00, 30.00),
     "gpt-5.4": (2.50, 15.00),
     "gpt-5.2": (1.75, 14.00),
@@ -54,18 +69,36 @@ TTS_COST_PER_1M_CHARS: dict[str, float] = {
     "tts-1-hd": 30.00,
     "gpt-4o-mini-tts": 15.50,
     # ElevenLabs ($ per 1k chars → $ per 1M chars)
-    "eleven_flash_v2_5": 80.00,  # $0.08 per 1k
-    "eleven_multilingual_v2": 170.00,  # $0.17 per 1k
+    "eleven_v4": 80.00,  # $0.08 per 1k
+    "eleven_v4_turbo": 40.00,  # $0.04 per 1k
+    "eleven_v3": 80.00,  # $0.08 per 1k
+    "eleven_flash_v2_5": 40.00,  # $0.04 per 1k
+    "eleven_multilingual_v2": 80.00,  # $0.08 per 1k
 }
 
 
 # Prompt-cache pricing as a multiple of the model's input rate.
-# Anthropic: reads 0.1x, 5-minute cache writes 1.25x. OpenAI: no write fee;
-# cached reads are 0.1x on the GPT-5 family, 0.25x on GPT-4.1, 0.5x on GPT-4o.
+# Reads are 0.1x unless listed below. Anthropic 5-minute cache writes are 1.25x.
+# OpenAI bills cache writes on GPT-6 too, but the API usage we record has no write
+# count, so those runs are estimated slightly low.
+CACHE_READ_MULTIPLIERS: dict[str, float] = {
+    "claude-fable-5-2": 0.025,
+    "claude-opus-5-6": 0.05,
+    "claude-opus-5-5": 0.05,
+    "claude-sonnet-5-6": 0.05,
+    "claude-sonnet-5-5": 0.05,
+    "gpt-6.3-astra": 0.05,
+    "gpt-6.2-astra": 0.05,
+    "gpt-6.2-sol": 0.05,
+    "gpt-6.1-sol": 0.05,
+    "gpt-6.1-terra": 0.05,
+}
 CACHE_WRITE_MULTIPLIER_CLAUDE = 1.25
 
 
 def _cache_read_multiplier(model: str) -> float:
+    if model in CACHE_READ_MULTIPLIERS:
+        return CACHE_READ_MULTIPLIERS[model]
     if model.startswith("gpt-4.1"):
         return 0.25
     if model.startswith("gpt-4o"):

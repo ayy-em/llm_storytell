@@ -1,6 +1,8 @@
-"""Trope-removal step for the pipeline.
+"""Trope- and phrase-removal step for the pipeline.
 
-Runs after the critic, only for apps that ship ``context/banned_tropes.md``.
+Runs after the critic for apps that ship ``context/banned_tropes.md`` and/or have
+``banned_phrases`` in their merged config. Phrases are found by the code, so an app
+without banned tropes only pays for an LLM call when a phrase is really there.
 The LLM reviews the numbered paragraphs of ``final_script.md`` and returns
 paragraph-level replacements; the code applies them, so untouched paragraphs are
 guaranteed to survive verbatim. The edited script is then scanned again, until a
@@ -75,6 +77,27 @@ def apply_edits(paragraphs: list[str], edits: list[dict[str, Any]]) -> list[str]
     if not result:
         raise _InvalidEditsError("edits would delete the whole script")
     return result
+
+
+def find_phrases(paragraphs: list[str], phrases: list[str]) -> list[tuple[int, str]]:
+    """Return (1-based paragraph number, phrase) for every banned phrase present.
+
+    Matches whole words, ignoring case and line wrapping.
+    """
+    patterns = [
+        (p, re.compile(rf"\b{r'\s+'.join(map(re.escape, p.split()))}\b", re.IGNORECASE))
+        for p in phrases
+    ]
+    return [
+        (i, phrase)
+        for i, text in enumerate(paragraphs, 1)
+        for phrase, pattern in patterns
+        if pattern.search(text)
+    ]
+
+
+def _describe_hits(hits: list[tuple[int, str]]) -> str:
+    return "; ".join(f'paragraph {i}: "{phrase}"' for i, phrase in hits)
 
 
 def _parse_edits(
@@ -161,7 +184,7 @@ def execute_tropes_step(
     logger: RunLogger,
     schema_base: Path,
 ) -> None:
-    """Replace banned tropes in ``artifacts/final_script.md``.
+    """Replace banned tropes and phrases in ``artifacts/final_script.md``.
 
     Writes the edited ``final_script.md``, the critic's version as
     ``final_script_pre_tropes.md``, and ``trope_report.json``. Artifacts and
@@ -184,9 +207,12 @@ def execute_tropes_step(
             f"Cannot read {script_path}: {e}. "
             "Pipeline step 'critic' must be completed first."
         ) from e
-    if not context_vars["banned_tropes"].strip():
+    has_tropes = bool(context_vars["banned_tropes"].strip())
+    phrases = state.get("selected_context", {}).get("banned_phrases") or []
+    if not has_tropes and not phrases:
         raise TropesStepError(
-            f"No banned tropes: {context_dir / 'banned_tropes.md'} is missing or empty"
+            f"Nothing is banned: {context_dir / 'banned_tropes.md'} is missing or "
+            "empty and no banned_phrases are configured"
         )
 
     paragraphs = split_paragraphs(original)
@@ -195,6 +221,10 @@ def execute_tropes_step(
     clean = False
 
     for round_no in range(1, MAX_ROUNDS + 1):
+        hits = find_phrases(paragraphs, phrases)
+        if not has_tropes and not hits:
+            clean = True
+            break
         try:
             prompt = render_prompt(
                 prompts_dir / PROMPT_FILENAME,
@@ -202,6 +232,8 @@ def execute_tropes_step(
                     **context_vars,
                     "seed": state.get("seed", ""),
                     "language": state.get("language", "en"),
+                    "banned_tropes": context_vars["banned_tropes"].strip() or "None.",
+                    "phrase_hits": _describe_hits(hits) or "None.",
                     "numbered_script": "\n\n".join(
                         f"[{i}] {p}" for i, p in enumerate(paragraphs, 1)
                     ),
@@ -232,6 +264,12 @@ def execute_tropes_step(
                     result.content, schema_base / SCHEMA_FILENAME, logger
                 )
                 edited = apply_edits(paragraphs, edits)
+                left = find_phrases(edited, phrases)
+                if left and not attempt:
+                    raise _InvalidEditsError(
+                        "after your edits, banned phrases remain in "
+                        + ", ".join(sorted({f'"{phrase}"' for _, phrase in left}))
+                    )
                 break
             except _InvalidEditsError as e:
                 if attempt:
@@ -246,7 +284,7 @@ def execute_tropes_step(
 
         logger.info(f"Trope round {round_no}: {len(edits)} edit(s)")
         if not edits:
-            clean = True
+            clean = not left
             break
         rounds.append(
             {
@@ -267,8 +305,8 @@ def execute_tropes_step(
 
     if not clean:
         logger.warning(
-            f"Trope scan still found issues in round {MAX_ROUNDS}; its edits were "
-            "applied but not re-scanned. See artifacts/trope_report.json."
+            f"Trope step stopped without a clean scan after round {round_no}; the last "
+            "edits were applied but not re-scanned. See artifacts/trope_report.json."
         )
 
     if rounds:

@@ -796,7 +796,7 @@ def test_e2e_model_flag_passed_to_provider_and_used_for_all_calls(
 def test_e2e_default_model_when_no_model_flag(
     temp_app_structure: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """When --model is not set, default gpt-4.1-mini is passed to the provider."""
+    """When --model is not set, built-in default is passed to the provider."""
     original_cwd = Path.cwd()
     try:
         monkeypatch.chdir(temp_app_structure)
@@ -834,7 +834,7 @@ def test_e2e_default_model_when_no_model_flag(
         assert exit_code == 0
         assert len(provider_create_calls) == 1
         _, _, default_model = provider_create_calls[0]
-        assert default_model == "gpt-4.1-mini"
+        assert default_model == "gpt-6.2-sol"
     finally:
         monkeypatch.chdir(original_cwd)
 

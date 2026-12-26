@@ -369,6 +369,13 @@ def build_prompt_context_vars(
     )
     if banned_tropes.strip():
         style_parts.append(f"## banned_tropes\n\n{banned_tropes}")
+    phrases = selected.get("banned_phrases") or []
+    if phrases:
+        phrase_list = "\n".join(f'- "{p}"' for p in phrases)
+        style_parts.append(
+            "## banned_phrases\n\nNever write these phrases, close variants of them, "
+            f"or their equivalents in the story's language:\n{phrase_list}"
+        )
     context_vars["banned_tropes"] = banned_tropes
     context_vars["style_rules"] = "\n\n".join(style_parts) if style_parts else ""
 

@@ -16,6 +16,7 @@ from llm_storytell.steps.tropes import (
     TropesStepError,
     apply_edits,
     execute_tropes_step,
+    find_phrases,
     split_paragraphs,
 )
 from test_e2e import MockLLMProvider, temp_app_structure  # noqa: F401
@@ -206,7 +207,7 @@ def test_provider_error_fails_the_step(run_dir: Path, context_dir: Path) -> None
 
 def test_missing_trope_list_fails(run_dir: Path, context_dir: Path) -> None:
     (context_dir / "banned_tropes.md").unlink()
-    with pytest.raises(TropesStepError, match="banned_tropes.md"):
+    with pytest.raises(TropesStepError, match="Nothing is banned"):
         _run(run_dir, context_dir, ScriptedProvider())
 
 
@@ -222,6 +223,65 @@ def test_banned_tropes_are_loaded_and_folded_into_style_rules(
     (context_dir / "banned_tropes.md").unlink()
     context_vars = build_prompt_context_vars(context_dir, state)
     assert context_vars["banned_tropes"] == "" == context_vars["style_rules"]
+
+
+# --- Banned phrases -------------------------------------------------------------
+
+
+@pytest.fixture
+def phrase_run(run_dir: Path, context_dir: Path) -> Path:
+    """A run whose app bans a phrase but no tropes, with the phrase in the script."""
+    (context_dir / "banned_tropes.md").unlink()
+    state = _json(run_dir / "state.json")
+    state["selected_context"]["banned_phrases"] = ["came out flat"]
+    (run_dir / "state.json").write_text(json.dumps(state), encoding="utf-8")
+    script = "Day one.\n\nHis voice Came out\nflat.\n\nWe ran."
+    (run_dir / "artifacts" / "final_script.md").write_text(script, encoding="utf-8")
+    return run_dir
+
+
+def test_find_phrases_ignores_case_and_wrapping_but_needs_whole_words() -> None:
+    paragraphs = ["It came  out\nFLAT.", "It came out flatter.", "Fine."]
+    assert find_phrases(paragraphs, ["came out flat"]) == [(1, "came out flat")]
+
+
+def test_banned_phrase_is_reworded(phrase_run: Path, context_dir: Path) -> None:
+    provider = ScriptedProvider(_response(_edit(2, 2, "He mumbled.")))
+    _run(phrase_run, context_dir, provider)
+    assert provider.steps == ["tropes_01"]  # verified by code, no second scan
+    assert 'paragraph 2: "came out flat"' in provider.prompts[0]
+    assert _script(phrase_run) == "Day one.\n\nHe mumbled.\n\nWe ran."
+    report = _json(phrase_run / "artifacts" / "trope_report.json")
+    assert report["last_scan_clean"] is True
+
+
+def test_no_llm_call_when_no_phrase_is_present(
+    phrase_run: Path, context_dir: Path
+) -> None:
+    (phrase_run / "artifacts" / "final_script.md").write_text("Fine.")
+    _run(phrase_run, context_dir, ScriptedProvider())
+    assert _script(phrase_run) == "Fine."
+
+
+def test_ignored_phrase_is_retried_then_reported(
+    phrase_run: Path, context_dir: Path
+) -> None:
+    provider = ScriptedProvider(_response(), _response())
+    _run(phrase_run, context_dir, provider)
+    assert provider.steps == ["tropes_01", "tropes_01_retry"]
+    assert "banned phrases remain" in provider.prompts[1]
+    report = _json(phrase_run / "artifacts" / "trope_report.json")
+    assert report["last_scan_clean"] is False
+    assert "without a clean scan" in (phrase_run / "run.log").read_text()
+
+
+def test_banned_phrases_are_folded_into_style_rules(context_dir: Path) -> None:
+    state = {
+        "selected_context": {"characters": ["a.md"], "banned_phrases": ["came out x"]}
+    }
+    assert (
+        '- "came out x"' in build_prompt_context_vars(context_dir, state)["style_rules"]
+    )
 
 
 # --- Pipeline wiring ----------------------------------------------------------
@@ -269,6 +329,17 @@ def test_pipeline_runs_tropes_step_only_when_app_bans_tropes(
     outline_prompt = provider.calls[0]["prompt"]
     assert "- NO-KNOCKING" in outline_prompt
     assert "Replaced." in _script(temp_app_structure / "runs" / "r1")
+
+
+def test_pipeline_applies_default_banned_phrases_to_every_app(
+    temp_app_structure: Path,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    shutil.copy(ROOT / "apps" / "default_config.yaml", temp_app_structure / "apps")
+    code, provider = _run_cli(temp_app_structure, monkeypatch)
+    assert code == 0
+    assert '- "came out flat"' in provider.calls[0]["prompt"]
+    assert provider.calls[-1]["step"] == "critic"  # phrase absent: no extra call
 
 
 def test_pipeline_fails_before_any_llm_call_when_template_missing(

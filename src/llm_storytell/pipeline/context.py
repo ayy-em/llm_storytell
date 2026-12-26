@@ -20,8 +20,8 @@ def load_and_persist_context(
     """Load context for the run and persist selected_context to state.json.
 
     Uses ContextLoader to load and select context, then writes
-    selected_context (location, characters, world_files basenames) to
-    state.json via update_state_selected_context.
+    selected_context (location, characters, world_files basenames, plus the
+    app config's banned_phrases) to state.json via update_state_selected_context.
 
     Args:
         run_dir: Path to the run directory (for state.json).
@@ -52,6 +52,7 @@ def load_and_persist_context(
         else None,
         "characters": [Path(p).name for p in selection.selected_characters],
         "world_files": [Path(p).name for p in selection.world_files],
+        "banned_phrases": list(app_config.banned_phrases),
     }
     update_state_selected_context(run_dir, selected_context)
     return selection

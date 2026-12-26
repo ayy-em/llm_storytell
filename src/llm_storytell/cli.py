@@ -106,7 +106,7 @@ def create_parser() -> argparse.ArgumentParser:
     run_parser.add_argument(
         "--tts-model",
         required=False,
-        help="TTS model (e.g. gpt-4o-mini-tts, eleven_multilingual_v2). Default depends on provider.",
+        help="TTS model (e.g. gpt-4o-mini-tts, eleven_v4). Default depends on provider.",
     )
     run_parser.add_argument(
         "--tts-voice",

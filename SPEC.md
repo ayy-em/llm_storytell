@@ -153,7 +153,7 @@ python -m llm_storytell run \
 | `--run-id` | string | Override run ID. Default: `run-YYYYMMDD-HHMMSS`. |
 | `--config-path` | path | Config directory. Default: `config/`. |
 | `--model` | model identifier | Model used for **all** text LLM calls in this run. Default comes from merged app config (and may be adjusted when `llm_provider` is `claude` and the merged model id still looks like an OpenAI chat model; see below). Run fails immediately if the provider does not recognize the model. |
-| `--llm-provider` | `openai` or `claude` | Text generation backend for outline, sections, summarize, and critic. Resolution order: CLI → `apps/<app_name>/app_config.yaml` → `apps/default_config.yaml` (default `openai`). OpenAI uses `config/creds.json` OpenAI key fields; Claude uses `ANTHROPIC_API_KEY` or `anthropic_api_key`. When the resolved provider is Claude and `--model` is not set and the merged `model` value looks like an OpenAI chat model id (e.g. `gpt-*`, `o1*`, `o3*`), the pipeline uses **`claude-sonnet-5-5`** as the text model unless the app/default config already sets a non–OpenAI-style model id. |
+| `--llm-provider` | `openai` or `claude` | Text generation backend for outline, sections, summarize, and critic. Resolution order: CLI → `apps/<app_name>/app_config.yaml` → `apps/default_config.yaml` (default `openai`). OpenAI uses `config/creds.json` OpenAI key fields; Claude uses `ANTHROPIC_API_KEY` or `anthropic_api_key`. When the resolved provider is Claude and `--model` is not set and the merged `model` value looks like an OpenAI chat model id (e.g. `gpt-*`, `o1*`, `o3*`), the pipeline uses **`claude-sonnet-5-6`** as the text model unless the app/default config already sets a non–OpenAI-style model id. |
 | `--section-length` | integer N | Target words per section; pipeline uses range `[N*0.8, N*1.2]`. Overrides app config when set. |
 | `--word-count` | integer N (100 < N < 15000) | Target total word count for the story. Pipeline derives beat count and section length from N (and from app/CLI section length when only `--word-count` is set). When both `--beats` and `--word-count` are provided, `word-count / beats` must be in (100, 1000) (words per section). |
 | `--tts` | flag | Enable TTS (text-to-speech) after critic step. Default when neither `--tts` nor `--no-tts` is set. |
@@ -190,6 +190,8 @@ Context loading is **app-defined but platform-executed**. A single `ContextLoade
 * **World:** If `apps/<app_name>/context/world/` exists and contains `.md` files, **all** world files are loaded in alphabetical order, appended to lore_bible with a clear separator header (`---\n## World context (from world/*.md)\n\n`), and the list of world file paths is recorded in `state.json` under `selected_context.world_files`. If absent, generation still proceeds.
 
 * **Banned tropes:** If `apps/<app_name>/context/banned_tropes.md` exists and is non-empty, it is appended to `style_rules` (after all `style/*.md`) for every step that receives `style_rules`, and it enables the trope-removal step (Stage 4). If absent, nothing changes.
+
+* **Banned phrases:** `banned_phrases` (list of strings) may be set in `apps/default_config.yaml` and in an app's `app_config.yaml`. The lists are **combined**, unlike other keys. The result is persisted as `state.json.selected_context.banned_phrases`, appended to `style_rules`, and checked by Stage 4.
 
 ### Selection rules
 
@@ -337,19 +339,20 @@ Consolidate and correct.
 
 ---
 
-### Stage 4: Trope Removal (optional)
+### Stage 4: Trope and Phrase Removal (optional)
 
-Runs only when the app has a non-empty `context/banned_tropes.md`.
+Runs when the app has a non-empty `context/banned_tropes.md` or its merged config has `banned_phrases`.
 
 **Purpose**
 Replace story clichés that survived the earlier stages without touching the rest of the script.
 
 **Process**
 
+* The code searches the script for `banned_phrases` (whole words, case-insensitive). If the app has no banned tropes and no phrase is found, the step ends without an LLM call.
 * The paragraphs of `final_script.md` are numbered and sent to the LLM, which returns a list of paragraph-range replacements (validated against `trope_edits.schema.json`; ranges must exist and must not overlap).
 * The code applies the replacements, so paragraphs that are not listed are kept verbatim.
 * The edited script is scanned again until a scan returns no edits, for at most **3** rounds. If round 3 still returns edits, they are applied, a WARNING is logged, and the report has `last_scan_clean: false`.
-* An unusable response (invalid JSON, schema or ranges) is retried **once** per round with the reason appended; a second one fails the step.
+* An unusable response (invalid JSON, schema or ranges) is retried **once** per round with the reason appended; a second one fails the step. An answer that leaves a banned phrase in the script is also retried once; if the phrase is still there afterwards, the run continues with a WARNING and `last_scan_clean: false`.
 
 **Outputs**
 
@@ -449,8 +452,9 @@ The default `10_outline.md`, `20_section.md`, `30_critic.md` and `40_tropes.md` 
 **Required variables:**
 - `seed` (string): Raw seed from state
 - `lore_bible` (string): Combined lore bible content (includes world/*.md if present, with separator)
-- `style_rules` (string): Combined style/*.md files plus banned_tropes.md
-- `banned_tropes` (string): Content of banned_tropes.md
+- `style_rules` (string): Combined style/*.md files plus banned_tropes.md and banned_phrases
+- `banned_tropes` (string): Content of banned_tropes.md, or `None.`
+- `phrase_hits` (string): Paragraph numbers and banned phrases found there, or `None.`
 - `numbered_script` (string): Current script, each paragraph prefixed with `[n] `
 
 **Optional variables:**
@@ -458,7 +462,7 @@ The default `10_outline.md`, `20_section.md`, `30_critic.md` and `40_tropes.md` 
 - `character_context` (string): Combined selected character files (may be empty)
 - `language` (string): ISO 639-1 code for story language (e.g. `en`, `es`)
 
-**Validation:** When the app bans tropes, the template's existence is checked before the first LLM call, so an app with its own `prompts/` directory but no `40_tropes.md` fails immediately.
+**Validation:** When the app bans tropes or phrases, the template's existence is checked before the first LLM call, so an app with its own `prompts/` directory but no `40_tropes.md` fails immediately.
 
 ### Variable Naming Consistency
 
@@ -634,7 +638,7 @@ The orchestrator executes strictly in order:
 2. **Outline** — generate outline beats.
 3. **For each beat:** section, then summarize.
 4. **Critic** — final script and editor report.
-5. **When the app has `context/banned_tropes.md`:** **Trope removal** — replace banned tropes in the final script.
+5. **When the app bans tropes or phrases:** **Trope and phrase removal** — replace them in the final script.
 6. **When TTS is enabled (default):** **TTS step** (chunk final script, synthesize segments to audio) → **audio-prep step** (stitch segments, polish voiceover, add background music, mix to final narration). Voiceover polish is a single ffmpeg pass: highpass/lowpass, EQ, dynaudnorm, light reverb (aecho), de-ess, and limiter. **Mix levels are loudness-based, not source-dependent:** the looped background is normalized to -24 LUFS (music-only intro/outro level) and drops ~10 dB (≈ -34 LUFS) while the voice plays; the voice is normalized to -18 LUFS in the final mix, and a voice-keyed sidechain compressor ducks the bed a few more dB during speech, with a final limiter on the mix (constants `VOICE_TARGET_LUFS`, `BG_TARGET_LUFS`, `BG_ENVELOPE_*`, `BG_DUCK_SIDECHAIN_AF` in `steps/audio_prep.py`). The audio-prep step resolves **album cover** for the final file: it checks `apps/<app_name>/assets/album-cover.png`, then repo-root `assets/album-cover.png`; if either exists, that image is embedded as attached picture (ID3/metadata) in the final MP3 or M4A. If neither exists, no cover is added and the pipeline continues normally. When `--no-tts` is set, the pipeline ends after the critic step (after copying the text deliverable to `runs/book/` as PDF where applicable).
 7. **When `--delivery` is set:** After a successful run, token/cost summary, and the `runs/book/` copy, **Telegram delivery** uploads the `runs/book/` file written by this run to the configured chat via the Bot API (`sendAudio` for `.mp3`/`.m4a`, `sendDocument` otherwise). Requires `TELEGRAM_BOT_API_TOKEN` and `TELEGRAM_RECEIVER_ID` in `config/creds.json`. Failures are logged with traceback and exit non-zero.
 
@@ -656,7 +660,7 @@ runs/<run_id>/
     30_critic_raw_response.txt
     final_script.md
     editor_report.json
-    trope_report.json             (when the app bans tropes)
+    trope_report.json             (when the app bans tropes or phrases)
     final_script_pre_tropes.md    (when the trope step changed something)
     story-<app4>-<llm_model>-<tts_model>-<tts_voice>-<DD-MM>.<ext>   (when TTS/audio ran; <app4> = first four chars of sanitized app name; <DD-MM> = calendar day in Europe/Berlin when written; may contain embedded album cover if apps/<app>/assets/album-cover.png or assets/album-cover.png existed)
   llm_io/

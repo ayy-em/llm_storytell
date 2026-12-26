@@ -112,6 +112,7 @@ For the active app (e.g. `example_app`), context lives under `apps/<app_name>/co
 * **Optional:** If `apps/<app_name>/context/locations/` has `.md` files, exactly one location is included (chosen at random per run). If `apps/<app_name>/context/world/` has `.md` files, all are loaded in alphabetical order and folded into the lore bible with a visible separator; the list is stored in `selected_context.world_files`.
 * **Location and characters** are selected at random each run: one location (when present) and up to N character files (N from app config or pipeline default; `max_characters=0` means all). Selection is seeded by `run_id`, so the same run_id reproduces the same selection. Selections are logged and persisted in `state.json`.
 * **Banned tropes (optional):** `apps/<app_name>/context/banned_tropes.md` lists story clichés the app must avoid. It is appended to the style rules for every writing step, and it enables a trope-removal step after the critic that rewrites only the offending paragraphs of the final script. See `artifacts/trope_report.json` for what was changed. Costs roughly one to three extra LLM calls per run.
+* **Banned phrases:** `banned_phrases` in `apps/default_config.yaml` lists exact phrases no story in any app may contain. An app can add its own under the same key in `app_config.yaml` (added to the defaults, not replacing them). The final script is searched for them, and an extra LLM call is made only when one is found.
 
 ---
 
@@ -120,7 +121,7 @@ For the active app (e.g. `example_app`), context lives under `apps/<app_name>/co
 1. A short seed prompt is provided via CLI
 2. The active app’s rules and context are loaded
 3. A fixed multi-stage pipeline runs:
-   * outline → (for each beat: section then summarize) → critic → trope removal (only if the app has `context/banned_tropes.md`)
+   * outline → (for each beat: section then summarize) → critic → trope/phrase removal (see Banned tropes and Banned phrases above)
 4. All intermediate artifacts are persisted
 5. A final script is produced
 6. Later versions convert this into audio and video
@@ -275,7 +276,7 @@ On success, a new directory `runs/<run_id>/` is created containing:
 * `run.log` — timestamped run and stage log
 * `inputs.json` — run inputs (app, seed, beats, language, `llm_provider`, model, paths)
 * `state.json` — pipeline state (app, seed, language, outline, sections, summaries, token usage; when TTS enabled: `tts_config`, and after TTS step: `tts_token_usage`)
-* `artifacts/` — `10_outline.json`, `20_section_01.md` … `20_section_NN.md`, `final_script.md`, `editor_report.json`; when the app bans tropes: `trope_report.json` and, if anything was changed, `final_script_pre_tropes.md` (the critic's version); when TTS/audio runs: `story-<app4>-<llm_model>-<tts_model>-<tts_voice>-<DD-MM>.<ext>` (final narrated audio; `<app4>` is the first four characters of the sanitized app name; `<DD-MM>` is the pipeline’s current calendar day in Europe/Berlin, CET/CEST)
+* `artifacts/` — `10_outline.json`, `20_section_01.md` … `20_section_NN.md`, `final_script.md`, `editor_report.json`; when the app bans tropes or phrases: `trope_report.json` and, if anything was changed, `final_script_pre_tropes.md` (the critic's version); when TTS/audio runs: `story-<app4>-<llm_model>-<tts_model>-<tts_voice>-<DD-MM>.<ext>` (final narrated audio; `<app4>` is the first four characters of the sanitized app name; `<DD-MM>` is the pipeline’s current calendar day in Europe/Berlin, CET/CEST)
 * `llm_io/` — per-stage prompt/response debug files
 
 When TTS is enabled (default), the pipeline also runs a TTS step and an audio-prep step after the critic. The audio-prep step stitches TTS segments, applies a single-pass voiceover polish (highpass/lowpass, EQ, normalization, light reverb, de-ess, limiter), then mixes with background music. In that case the run directory additionally contains:
@@ -298,7 +299,7 @@ On completion, the CLI and `run.log` show combined Chat token and TTS character 
 | `--sections` | integer 1–20 | Alias for `--beats` (use one or the other). |
 | `--run-id` | string | Override run ID. Default: `run-YYYYMMDD-HHMMSS`. |
 | `--config-path` | path | Config directory. Default: `config/`. |
-| `--model` | model identifier | Model for all **text** LLM calls (outline through critic). Default from merged app config; with Claude, an OpenAI-style default model id may be replaced by `claude-sonnet-5-5` unless you set `--model` or a Claude model in YAML. |
+| `--model` | model identifier | Model for all **text** LLM calls (outline through critic). Default from merged app config; with Claude, an OpenAI-style default model id may be replaced by `claude-sonnet-5-6` unless you set `--model` or a Claude model in YAML. |
 | `--llm-provider` | `openai` or `claude` | Text LLM backend. Resolution: CLI → `app_config.yaml` → `default_config.yaml`. Claude requires `ANTHROPIC_API_KEY` (or `anthropic_api_key`) in `config/creds.json`. |
 | `--section-length` | integer N | Target words per section; pipeline uses range `[N*0.8, N*1.2]`. Overrides app config when set. |
 | `--word-count` | integer N (100 < N < 15000) | Target total word count. Pipeline derives beat count and section length; see SPEC. |

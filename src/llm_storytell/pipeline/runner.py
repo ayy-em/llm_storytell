@@ -253,7 +253,6 @@ def run_pipeline(settings: RunSettings) -> int:
         )
         print(f"[llm_storytell] Run directory: {run_dir}", flush=True)
 
-        remove_tropes = False
         try:
             selection = load_and_persist_context(
                 run_dir=run_dir,
@@ -265,13 +264,14 @@ def run_pipeline(settings: RunSettings) -> int:
             )
             remove_tropes = bool(
                 selection.always_loaded.get(BANNED_TROPES_FILENAME, "").strip()
+                or settings.app_config.banned_phrases
             )
             # Check up front: the template is only needed after the paid stages.
             tropes_prompt = settings.app_paths.prompts_dir / TROPES_PROMPT_FILENAME
             if remove_tropes and not tropes_prompt.exists():
                 raise ContextLoaderError(
-                    f"App has context/{BANNED_TROPES_FILENAME} but the tropes step's "
-                    f"prompt template is missing: {tropes_prompt}"
+                    f"App has context/{BANNED_TROPES_FILENAME} or banned_phrases, but "
+                    f"the tropes step's prompt template is missing: {tropes_prompt}"
                 )
         except ContextLoaderError as e:
             _log_and_print_failure(logger, run_dir, "context load failed", e)
@@ -415,9 +415,9 @@ def run_pipeline(settings: RunSettings) -> int:
             _log_and_print_failure(logger, run_dir, "critic stage failed", e)
             return 1
 
-        # Stage 4: Trope removal (only for apps with context/banned_tropes.md)
+        # Stage 4: Trope and phrase removal (when the app bans any)
         if remove_tropes:
-            print("[llm_storytell] Removing banned tropes...", flush=True)
+            print("[llm_storytell] Checking for banned tropes/phrases...", flush=True)
             logger.log_stage_start("tropes")
             try:
                 execute_tropes_step(

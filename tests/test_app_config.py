@@ -132,7 +132,7 @@ class TestLoadAppConfig:
         assert result.beats == 5
         assert result.section_length == "400-600"
         assert result.max_characters == 3
-        assert result.model == "gpt-4.1-mini"
+        assert result.model == "gpt-6.2-sol"
 
     def test_invalid_default_yaml_raises(self, tmp_path: Path) -> None:
         """When default config is invalid YAML, raises AppConfigError."""
@@ -205,3 +205,27 @@ class TestAppConfig:
         )
         with pytest.raises(AttributeError):
             config.beats = 10  # type: ignore[misc]
+
+
+def _write_configs(tmp_path: Path, defaults: str, app: str) -> None:
+    app_dir = tmp_path / "apps" / "my-app"
+    app_dir.mkdir(parents=True)
+    (tmp_path / "apps" / "default_config.yaml").write_text("beats: 5\n" + defaults)
+    (app_dir / "app_config.yaml").write_text("beats: 5\n" + app)
+
+
+def test_app_banned_phrases_extend_the_defaults(tmp_path: Path) -> None:
+    _write_configs(
+        tmp_path,
+        "banned_phrases: [came out flat]\n",
+        "banned_phrases: [Came Out Flat, x y]\n",
+    )
+    config = load_app_config("my-app", base_dir=tmp_path)
+    assert config.banned_phrases == ("came out flat", "x y")
+
+
+@pytest.mark.parametrize("bad", ["just a string", "[1]", "['']"])
+def test_invalid_banned_phrases_fail(tmp_path: Path, bad: str) -> None:
+    _write_configs(tmp_path, "", f"banned_phrases: {bad}\n")
+    with pytest.raises(AppConfigError, match="banned_phrases"):
+        load_app_config("my-app", base_dir=tmp_path)

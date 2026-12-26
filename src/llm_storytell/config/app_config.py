@@ -34,6 +34,8 @@ class AppConfig:
         tts_arguments: Optional dict passed verbatim to TTS provider.
         bg_music: Optional path to background music asset.
         language: ISO 639-1 language code for story output (e.g. en, es).
+        banned_phrases: Phrases no story may contain. Union of the default and
+            the app's lists (an app adds to the defaults, never replaces them).
     """
 
     beats: int
@@ -49,6 +51,7 @@ class AppConfig:
     tts_arguments: dict[str, Any] | None = None
     bg_music: str | None = None
     language: str = "en"
+    banned_phrases: tuple[str, ...] = ()
 
     def resolved_tts_config(self) -> dict[str, Any]:
         """Return resolved TTS/audio config as a JSON-serializable dict for state.json."""
@@ -80,6 +83,22 @@ def _default_config_path(base_dir: Path) -> Path:
     return base_dir.resolve() / "apps" / "default_config.yaml"
 
 
+def _banned_phrases(*sources: tuple[Path | None, dict]) -> tuple[str, ...]:
+    """Merge banned_phrases lists in order, dropping case-insensitive duplicates."""
+    merged: dict[str, str] = {}
+    for path, config in sources:
+        raw = config.get("banned_phrases") or []
+        if not isinstance(raw, list) or not all(
+            isinstance(p, str) and p.strip() for p in raw
+        ):
+            raise AppConfigError(
+                f"banned_phrases in {path} must be a list of non-empty strings"
+            )
+        for phrase in raw:
+            merged.setdefault(phrase.strip().lower(), phrase.strip())
+    return tuple(merged.values())
+
+
 # Built-in defaults when apps/default_config.yaml is missing (e.g. legacy layout, e2e temp).
 _BUILTIN_DEFAULTS: dict = {
     "beats": 5,
@@ -88,7 +107,7 @@ _BUILTIN_DEFAULTS: dict = {
     "max_locations": 1,
     "include_world": True,
     "llm_provider": "openai",
-    "model": "gpt-4.1-mini",
+    "model": "gpt-6.2-sol",
     "tts-provider": "openai",
     "tts-model": "gpt-4o-mini-tts",
     "tts-voice": "Onyx",
@@ -189,11 +208,14 @@ def load_app_config(
         include_world=bool(merged.get("include_world", True)),
         llm_provider=str(merged.get("llm_provider", "openai")).strip().lower()
         or "openai",
-        model=str(merged.get("model", "gpt-5-mini")),
+        model=str(merged.get("model", _BUILTIN_DEFAULTS["model"])),
         tts_provider=tts_provider,
         tts_model=tts_model,
         tts_voice=tts_voice,
         tts_arguments=tts_arguments,
         bg_music=bg_music,
         language=language,
+        banned_phrases=_banned_phrases(
+            (defaults_path, defaults), (app_config_path, overrides)
+        ),
     )

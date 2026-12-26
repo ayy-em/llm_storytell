@@ -40,7 +40,11 @@ _STEP_VARS = {
         "section_length": "300-400",
     },
     "30_critic.md": {"outline": "[]", "full_draft": "Draft."},
-    "40_tropes.md": {"banned_tropes": "- Knocks.", "numbered_script": "[1] Draft."},
+    "40_tropes.md": {
+        "banned_tropes": "- Knocks.",
+        "phrase_hits": "None.",
+        "numbered_script": "[1] Draft.",
+    },
 }
 
 
@@ -243,3 +247,11 @@ def test_cost_estimate_prices_cached_tokens() -> None:
         }
     ]
     assert estimate_run_cost(openai_usage)[4] == pytest.approx(0.175)
+
+
+@pytest.mark.parametrize("model", ["claude-sonnet-5-6", "gpt-6.2-sol"])
+def test_newer_models_have_cheaper_cache_reads(model: str) -> None:
+    usage = [
+        {"model": model, "prompt_tokens": 1_000_000, "cache_read_tokens": 1_000_000}
+    ]
+    assert estimate_run_cost(usage)[4] == pytest.approx(0.10)

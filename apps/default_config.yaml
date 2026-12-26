@@ -9,7 +9,11 @@ max_locations: 1
 include_world: true
 # LLM
 llm_provider: openai
-model: gpt-5.2
+model: gpt-6.2-sol
 # TTS
 tts_model: gpt-4o-mini-tts
 tts_voice: onyx
+# Phrases no story in any app may contain. Apps can add more under the same key
+# in their app_config.yaml; those are added to this list, not replacing it.
+banned_phrases:
+  - came out flat

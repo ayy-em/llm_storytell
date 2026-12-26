@@ -97,7 +97,7 @@ def create_llm_provider(
     config_path: Path,
     *,
     llm_provider: str = "openai",
-    default_model: str = "gpt-4.1-mini",
+    default_model: str = "gpt-6.2-sol",
 ) -> LLMProvider:
     """Create LLM provider from configuration.
 
