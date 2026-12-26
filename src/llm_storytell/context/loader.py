@@ -19,6 +19,10 @@ MAX_CHARACTERS_DEFAULT = 3
 # Separator header when folding world/*.md into lore_bible (traceable in output/logs).
 WORLD_FOLD_SEPARATOR = "\n\n---\n## World context (from world/*.md)\n\n"
 
+# Optional per-app list of story clichés. Folded into style_rules (so outline,
+# sections and critic avoid them) and enables the trope-removal step.
+BANNED_TROPES_FILENAME = "banned_tropes.md"
+
 # Context size warning (v1.0.1): pipeline-level default character threshold.
 # When combined context (lore + style + location + characters) reaches or exceeds
 # this value, a WARNING is logged to run.log; selection and pipeline success are unchanged.
@@ -57,8 +61,8 @@ class ContextSelection:
 
     Attributes:
         always_loaded: Dictionary mapping relative file paths to file contents.
-            Includes lore_bible.md (with world content folded if present) and
-            all style/*.md files.
+            Includes lore_bible.md (with world content folded if present),
+            all style/*.md files and banned_tropes.md (if present).
         selected_location: Relative path to selected location file, or None.
         selected_characters: List of relative paths to selected character files
             (random sample of up to max_characters; max_characters=0 means all files).
@@ -232,6 +236,11 @@ class ContextLoader:
                 rel_path = style_file.relative_to(self.context_dir)
                 result[self._normalize_path(rel_path)] = self._read_file(style_file)
 
+        # Banned tropes (optional)
+        tropes_path = self.context_dir / BANNED_TROPES_FILENAME
+        if tropes_path.exists():
+            result[BANNED_TROPES_FILENAME] = self._read_file(tropes_path)
+
         return result
 
     def _select_location(self) -> tuple[str | None, str | None]:
@@ -316,7 +325,8 @@ def build_prompt_context_vars(
         state: State dict with selected_context (location, characters, world_files).
 
     Returns:
-        Dict with keys: lore_bible, style_rules, location_context, character_context.
+        Dict with keys: lore_bible, style_rules, location_context,
+        character_context, banned_tropes.
     """
     context_dir = context_dir.resolve()
     selected = state.get("selected_context", {})
@@ -351,6 +361,15 @@ def build_prompt_context_vars(
     if style_dir.exists():
         for f in sorted(style_dir.glob("*.md")):
             style_parts.append(f"## {f.stem}\n\n{f.read_text(encoding='utf-8')}")
+
+    # Banned tropes (optional): part of the style rules for every writing step
+    tropes_path = context_dir / BANNED_TROPES_FILENAME
+    banned_tropes = (
+        tropes_path.read_text(encoding="utf-8") if tropes_path.exists() else ""
+    )
+    if banned_tropes.strip():
+        style_parts.append(f"## banned_tropes\n\n{banned_tropes}")
+    context_vars["banned_tropes"] = banned_tropes
     context_vars["style_rules"] = "\n\n".join(style_parts) if style_parts else ""
 
     # Location (optional)

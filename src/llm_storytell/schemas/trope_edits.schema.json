@@ -1,0 +1,21 @@
+{
+  "type": "object",
+  "required": ["edits"],
+  "properties": {
+    "edits": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["first_paragraph", "last_paragraph", "trope", "replacement"],
+        "properties": {
+          "first_paragraph": { "type": "integer", "minimum": 1 },
+          "last_paragraph": { "type": "integer", "minimum": 1 },
+          "trope": { "type": "string", "minLength": 3 },
+          "replacement": { "type": "string" }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false
+}

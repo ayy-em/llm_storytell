@@ -40,11 +40,12 @@ _STEP_VARS = {
         "section_length": "300-400",
     },
     "30_critic.md": {"outline": "[]", "full_draft": "Draft."},
+    "40_tropes.md": {"banned_tropes": "- Knocks.", "numbered_script": "[1] Draft."},
 }
 
 
 def test_default_templates_share_identical_cacheable_prefix() -> None:
-    """Outline, section and critic prompts must share the exact same prefix.
+    """Outline, section, critic and tropes prompts must share the exact same prefix.
 
     Byte-identical prefixes let one cache entry serve every call in a run.
     """

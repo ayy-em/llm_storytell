@@ -111,6 +111,7 @@ For the active app (e.g. `example_app`), context lives under `apps/<app_name>/co
 * **Required:** The app’s **lore bible** (`apps/<app_name>/context/lore_bible.md`) must exist, and at least one character file in `apps/<app_name>/context/characters/*.md` must exist. If either is missing, the run fails early with a clear error.
 * **Optional:** If `apps/<app_name>/context/locations/` has `.md` files, exactly one location is included (chosen at random per run). If `apps/<app_name>/context/world/` has `.md` files, all are loaded in alphabetical order and folded into the lore bible with a visible separator; the list is stored in `selected_context.world_files`.
 * **Location and characters** are selected at random each run: one location (when present) and up to N character files (N from app config or pipeline default; `max_characters=0` means all). Selection is seeded by `run_id`, so the same run_id reproduces the same selection. Selections are logged and persisted in `state.json`.
+* **Banned tropes (optional):** `apps/<app_name>/context/banned_tropes.md` lists story clichés the app must avoid. It is appended to the style rules for every writing step, and it enables a trope-removal step after the critic that rewrites only the offending paragraphs of the final script. See `artifacts/trope_report.json` for what was changed. Costs roughly one to three extra LLM calls per run.
 
 ---
 
@@ -119,7 +120,7 @@ For the active app (e.g. `example_app`), context lives under `apps/<app_name>/co
 1. A short seed prompt is provided via CLI
 2. The active app’s rules and context are loaded
 3. A fixed multi-stage pipeline runs:
-   * outline → (for each beat: section then summarize) → critic
+   * outline → (for each beat: section then summarize) → critic → trope removal (only if the app has `context/banned_tropes.md`)
 4. All intermediate artifacts are persisted
 5. A final script is produced
 6. Later versions convert this into audio and video
@@ -136,7 +137,7 @@ All LLM calls go through a small provider interface (`LLMProvider`) instead of u
 
 Pipeline steps are responsible for taking this metadata and recording token usage into `run.log` and `state.json` via the logging and token-tracking utilities.
 
-**Prompt caching:** the default outline, section and critic templates share an identical "Story context" prefix (seed, language, lore, style, location, characters) ending in a `<!-- cache-break -->` marker. Claude gets an explicit cache breakpoint there and OpenAI caches the prefix automatically, so in a typical run most context tokens after the first call are billed at the cached rate. The run summary shows `N input (M from cache)`. See `SPEC.md` → Prompt caching.
+**Prompt caching:** the default outline, section, critic and tropes templates share an identical "Story context" prefix (seed, language, lore, style, location, characters) ending in a `<!-- cache-break -->` marker. Claude gets an explicit cache breakpoint there and OpenAI caches the prefix automatically, so in a typical run most context tokens after the first call are billed at the cached rate. The run summary shows `N input (M from cache)`. See `SPEC.md` → Prompt caching.
 
 ### Prompt Templates and Variable Contracts
 
@@ -185,6 +186,7 @@ LLM-Storytell/
         locations/
         world/
         style/
+        banned_tropes.md  (optional; enables the trope-removal step)
       prompts/         (optional; if absent, app uses app-defaults)
       app_config.yaml   (optional)
       assets/           (optional: album-cover.png, bg-music.* for TTS runs)
@@ -273,7 +275,7 @@ On success, a new directory `runs/<run_id>/` is created containing:
 * `run.log` — timestamped run and stage log
 * `inputs.json` — run inputs (app, seed, beats, language, `llm_provider`, model, paths)
 * `state.json` — pipeline state (app, seed, language, outline, sections, summaries, token usage; when TTS enabled: `tts_config`, and after TTS step: `tts_token_usage`)
-* `artifacts/` — `10_outline.json`, `20_section_01.md` … `20_section_NN.md`, `final_script.md`, `editor_report.json`; when TTS/audio runs: `story-<app4>-<llm_model>-<tts_model>-<tts_voice>-<DD-MM>.<ext>` (final narrated audio; `<app4>` is the first four characters of the sanitized app name; `<DD-MM>` is the pipeline’s current calendar day in Europe/Berlin, CET/CEST)
+* `artifacts/` — `10_outline.json`, `20_section_01.md` … `20_section_NN.md`, `final_script.md`, `editor_report.json`; when the app bans tropes: `trope_report.json` and, if anything was changed, `final_script_pre_tropes.md` (the critic's version); when TTS/audio runs: `story-<app4>-<llm_model>-<tts_model>-<tts_voice>-<DD-MM>.<ext>` (final narrated audio; `<app4>` is the first four characters of the sanitized app name; `<DD-MM>` is the pipeline’s current calendar day in Europe/Berlin, CET/CEST)
 * `llm_io/` — per-stage prompt/response debug files
 
 When TTS is enabled (default), the pipeline also runs a TTS step and an audio-prep step after the critic. The audio-prep step stitches TTS segments, applies a single-pass voiceover polish (highpass/lowpass, EQ, normalization, light reverb, de-ess, limiter), then mixes with background music. In that case the run directory additionally contains:

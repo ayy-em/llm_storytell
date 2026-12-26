@@ -10,6 +10,7 @@ from pathlib import Path
 import httpx
 
 from llm_storytell.context import ContextLoaderError
+from llm_storytell.context.loader import BANNED_TROPES_FILENAME
 from llm_storytell.llm import LLMProvider, LLMProviderError
 from llm_storytell.llm.pricing import (
     estimate_run_cost,
@@ -35,6 +36,11 @@ from llm_storytell.steps.llm_tts import LLMTTSStepError, execute_llm_tts_step
 from llm_storytell.steps.outline import OutlineStepError, execute_outline_step
 from llm_storytell.steps.section import SectionStepError, execute_section_step
 from llm_storytell.steps.summarize import SummarizeStepError, execute_summarize_step
+from llm_storytell.steps.tropes import (
+    PROMPT_FILENAME as TROPES_PROMPT_FILENAME,
+    TropesStepError,
+    execute_tropes_step,
+)
 from llm_storytell.tts_providers import TTSProviderError
 
 
@@ -210,7 +216,7 @@ def run_pipeline(settings: RunSettings) -> int:
     """Run the complete content generation pipeline.
 
     Executes: run init, context load and persist, outline, section loop,
-    summarize, critic; optionally TTS and audio-prep when tts_enabled.
+    summarize, critic; trope removal when the app bans tropes; optionally TTS and audio-prep when tts_enabled.
 
     Args:
         settings: Resolved run settings (from pipeline.resolve).
@@ -247,8 +253,9 @@ def run_pipeline(settings: RunSettings) -> int:
         )
         print(f"[llm_storytell] Run directory: {run_dir}", flush=True)
 
+        remove_tropes = False
         try:
-            load_and_persist_context(
+            selection = load_and_persist_context(
                 run_dir=run_dir,
                 context_dir=settings.app_paths.context_dir,
                 app_config=settings.app_config,
@@ -256,6 +263,16 @@ def run_pipeline(settings: RunSettings) -> int:
                 logger=logger,
                 run_id=run_dir.name,
             )
+            remove_tropes = bool(
+                selection.always_loaded.get(BANNED_TROPES_FILENAME, "").strip()
+            )
+            # Check up front: the template is only needed after the paid stages.
+            tropes_prompt = settings.app_paths.prompts_dir / TROPES_PROMPT_FILENAME
+            if remove_tropes and not tropes_prompt.exists():
+                raise ContextLoaderError(
+                    f"App has context/{BANNED_TROPES_FILENAME} but the tropes step's "
+                    f"prompt template is missing: {tropes_prompt}"
+                )
         except ContextLoaderError as e:
             _log_and_print_failure(logger, run_dir, "context load failed", e)
             return 1
@@ -397,6 +414,25 @@ def run_pipeline(settings: RunSettings) -> int:
             logger.log_stage_end("critic", success=False)
             _log_and_print_failure(logger, run_dir, "critic stage failed", e)
             return 1
+
+        # Stage 4: Trope removal (only for apps with context/banned_tropes.md)
+        if remove_tropes:
+            print("[llm_storytell] Removing banned tropes...", flush=True)
+            logger.log_stage_start("tropes")
+            try:
+                execute_tropes_step(
+                    run_dir=run_dir,
+                    context_dir=app_paths.context_dir,
+                    prompts_dir=app_paths.prompts_dir,
+                    llm_provider=llm,
+                    logger=logger,
+                    schema_base=schema_base,
+                )
+                logger.log_stage_end("tropes", success=True)
+            except (TropesStepError, LLMProviderError) as e:
+                logger.log_stage_end("tropes", success=False)
+                _log_and_print_failure(logger, run_dir, "tropes stage failed", e)
+                return 1
 
         book_file: Path | None = None
         if not settings.tts_enabled:
